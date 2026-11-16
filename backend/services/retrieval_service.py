@@ -62,8 +62,8 @@ async def retrieve_relevant_chunks(pdf_id: str, embedded_query: list[float], ori
         result_payload.append({
             "heading": resp.payload.get("heading", ""),
             "content": resp.payload.get("content", ""),
-            "page_no": resp.payload.get("page_no", ""),
-            "filename": resp.payload.get("filename", "")
+            #"page_no": resp.payload.get("page_no", ""),
+            #"filename": resp.payload.get("filename", "")
         })
     return result_payload
 

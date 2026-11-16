@@ -34,7 +34,7 @@ async def query_document(query: QueryRequest, pdf_id: str, current_user: dict = 
                             config=config,
                             stream_mode="messages"
                         ):
-                            if isinstance(message_chunk, AIMessage):
+                            if isinstance(message_chunk, AIMessage): 
                                 data = {
                                     "delta": message_chunk.content
                                     }
@@ -56,9 +56,10 @@ async def guest_query_document(query: QueryRequest, share_token: str):
             raise HTTPException(status_code=400, detail="guest_name is required")
         pdf = await get_pdf_by_share_token(share_token)
         session = await get_or_create_session(pdf["id"], user_id=None, guest_name=query.guest_name)
+        thread_id = session["langgraph_thread_id"]
         retrieval_workflow = get_graph() 
-        config = {"configurable": {"thread_id": session["langgraph_thread_id"]}}
-        initial_state = {"pdf_id": pdf["id"], "query": query.query, "messages": [SystemMessage(content=system_prompt)]}
+        config = {"configurable": {"thread_id": thread_id}}
+        initial_state = {"pdf_id": pdf["id"], "messages": [HumanMessage(query.query)]}
         await save_message(session["id"], "user", query.query)
         async def ai_only_stream():
             full_response = ""

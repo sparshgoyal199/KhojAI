@@ -3,7 +3,7 @@ from transformers import AutoTokenizer
 import modal
 import os
 
-MAX_TOKENS = 500
+MAX_TOKENS = 250
 #MAX_TOKENS = 800
 
 # tokenizer = HuggingFaceTokenizer(

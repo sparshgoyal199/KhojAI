@@ -5,7 +5,7 @@ from langchain_core.messages import BaseMessage, HumanMessage
 from typing import Annotated
 from services.retrieval_service import response_generator, retrieve_relevant_chunks, creating_user_prompt
 from services.embedding_service import generate_embeddings
-from langchain_core.messages import SystemMessage
+from langchain_core.messages import SystemMessage, RemoveMessage, ToolMessage
 from pipeline.prompt import system_prompt
 from langchain.tools import tool, ToolRuntime
 from langgraph.prebuilt import ToolNode, tools_condition
@@ -58,15 +58,9 @@ async def rag_tool(query: str, runtime: ToolRuntime):
     reformulated query or tell the user the knowledge base has no matching
     content.
     """
-    print("Here is the query refined by LLM: ")
-    print(query)
-    print("*" * 65)
     pdf_id = runtime.state["pdf_id"]
     embedded_query = await generate_embeddings(query=query,chunks=None)
     relevant_chunks_payload = await retrieve_relevant_chunks(pdf_id, embedded_query, query)
-    print("Here is the relevant chunks: ")
-    print(relevant_chunks_payload)
-    print("*" * 65)
     return relevant_chunks_payload
     #user_prompt = creating_user_prompt(state["relevant_chunks_payload"], state["query"], state["messages"])
 
@@ -93,6 +87,30 @@ async def chat_model(state: retrievalState):
     response = await response_generator(messages=messages)
     return {"messages": [response]}
 
+def delete_old_messages(state: retrievalState):
+    msgs = state["messages"]
+    print("Before Deleting....")
+    print([msg.type for msg in msgs])
+    cur_len = len(msgs)
+    
+    # We want to keep the last 8 messages. Find the index to start keeping.
+    start_idx = cur_len - 8
+    
+    # If the list is short enough, do nothing
+    if start_idx <= 0:
+        return {}
+        
+    # If the first message we plan to keep is a ToolMessage, 
+    # walk backwards until we find the AIMessage that called it.
+    while start_idx > 0 and isinstance(msgs[start_idx], ToolMessage):
+        start_idx -= 1
+        
+    # Now we safely remove everything before the start index
+    to_remove = msgs[:start_idx]
+    
+    return {"messages": [RemoveMessage(id=m.id) for m in to_remove]}
+
+
 # retrieve_garph.add_node("embeddings_generation", embeddings_generation)
 # retrieve_garph.add_node("retrieving_chunks", retrieving_chunks)
 # retrieve_garph.add_node("prompt_formatting", prompt_formatting)
@@ -106,10 +124,20 @@ async def chat_model(state: retrievalState):
 
 retrieve_garph.add_node("chat_model", chat_model)
 retrieve_garph.add_node("tools", tool_node)
+retrieve_garph.add_node("cleanup", delete_old_messages)
 
 retrieve_garph.add_edge(START, "chat_model")
-retrieve_garph.add_conditional_edges("chat_model", tools_condition)
+#retrieve_garph.add_conditional_edges("chat_model", tools_condition)
+retrieve_garph.add_conditional_edges(
+    "chat_model",
+    tools_condition,
+    {
+        "tools": "tools",          # If a tool is called, go to the 'tools' node
+        END: "cleanup"       # If no tool is called, go to your custom node
+    }
+)
 retrieve_garph.add_edge('tools', 'chat_model')
+retrieve_garph.add_edge("cleanup", END)
 
 _graph = None  # lazy, module-level placeholder
 
@@ -118,6 +146,5 @@ def get_graph():
     if _graph is None:
         from core.checkpointer import checkpointer
         _graph = retrieve_garph.compile(checkpointer=checkpointer) 
-
     return _graph
 #retrieval_workflow = retrieve_garph.compile(checkpointer=checkpointer)
