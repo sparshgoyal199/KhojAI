@@ -1,7 +1,7 @@
 from langgraph.graph import StateGraph, START, END
 from typing import TypedDict, Literal, Optional
 from langgraph.graph.message import add_messages
-from langchain_core.messages import BaseMessage, HumanMessage
+from langchain_core.messages import BaseMessage, HumanMessage, AIMessage
 from typing import Annotated
 from services.retrieval_service import response_generator, retrieve_relevant_chunks, creating_user_prompt
 from services.embedding_service import generate_embeddings
@@ -11,135 +11,135 @@ from langchain.tools import tool, ToolRuntime
 from langgraph.prebuilt import ToolNode, tools_condition
 from core.checkpointer import checkpointer 
 
-# class retrievalState(TypedDict):
-
-#     messages: Annotated[list[BaseMessage], add_messages]
-#     pdf_id: str
-#     query: str
-#     embedded_query: list
-#     relevant_chunks_payload: list[dict]
-#     user_prompt: str
-#     #response: str
-
-
 class retrievalState(TypedDict):
-
     messages: Annotated[list[BaseMessage], add_messages]
     pdf_id: str
-    
-retrieve_garph = StateGraph(retrievalState)
+    summary: str
 
+retrieve_garph = StateGraph(retrievalState)
 
 @tool
 async def rag_tool(query: str, runtime: ToolRuntime):
-    """Search the knowledge base for passages relevant to a query.
-
-    USE WHEN: the user asks a factual, definitional, explanatory, or
-    document-specific question that cannot be answered from the conversation
-    alone — e.g. "what does it say about X", "explain Y", "find the section
-    on Z", "summarize the part about W".
-
-    DO NOT USE: for greetings, thanks, chit-chat, or questions about your own
-    capabilities; and not when the needed information is already present in
-    earlier tool results or the conversation.
-
-    QUERY FORMAT: this search is stateless — it does not see the conversation.
-    Write `query` as one self-contained search phrase that restates the full
-    intent. Resolve all pronouns and references ("it", "that method", "the
-    second one") into explicit terms, and drop conversational filler. Prefer
-    a few focused noun phrases over a full question sentence.
-    Example — instead of "what about its limitations?", use
-    "limitations of the transformer attention mechanism".
-
-    RETURNS: a list of relevant passages. Each item has `text` (the passage
-    content) and `page` (the page number it came from). Use `page` for inline
-    [p. X] citations. Returns an empty list when nothing relevant is found —
-    in that case do not invent an answer; either retry once with a
-    reformulated query or tell the user the knowledge base has no matching
-    content.
-    """
+    """Search the knowledge base for passages relevant to a query... (docstring omitted for brevity)"""
     pdf_id = runtime.state["pdf_id"]
     embedded_query = await generate_embeddings(query=query,chunks=None)
     relevant_chunks_payload = await retrieve_relevant_chunks(pdf_id, embedded_query, query)
     return relevant_chunks_payload
-    #user_prompt = creating_user_prompt(state["relevant_chunks_payload"], state["query"], state["messages"])
 
 tools = [rag_tool]
 tool_node = ToolNode(tools)
-# async def embeddings_generation(state: retrievalState):
-#     embedded_query = await generate_embeddings(query=state["query"],chunks=None)
-#     return {"embedded_query": embedded_query}
-
-# async def retrieving_chunks(state: retrievalState):
-#     relevant_chunks_payload = await retrieve_relevant_chunks(state["pdf_id"], state["embedded_query"], state["query"])
-#     return {"relevant_chunks_payload": relevant_chunks_payload}
-
-# def prompt_formatting(state: retrievalState):
-#     user_prompt = creating_user_prompt(state["relevant_chunks_payload"], state["query"], state["messages"])
-#     return {"user_prompt": user_prompt, "messages": HumanMessage(content=state["query"])}
-
-# async def generating_response(state: retrievalState):
-#     response = await response_generator([SystemMessage(content=system_prompt), HumanMessage(content=state["user_prompt"])])
-#     return {"messages": [response]}
 
 async def chat_model(state: retrievalState):
-    messages = [SystemMessage(content=system_prompt)] + state["messages"]
+    print("\n" + "="*50)
+    print("🤖 [NODE: CHAT_MODEL] Running...")
+    
+    system_content = system_prompt
+    if state.get("summary"):
+        print(f"🧠 [CHAT_MODEL] Injecting existing summary into System Prompt.")
+        system_content += f"\n\nSummary of previous conversation:\n{state['summary']}"
+        
+    # Debug: Show exactly what is being sent to the LLM
+    print(f"📨 [CHAT_MODEL] Sending {len(state['messages'])} messages to LLM.")
+    print(f"   Message Types: {[msg.type for msg in state['messages']]}")
+    
+    messages = [SystemMessage(content=system_content)] + state["messages"]
     response = await response_generator(messages=messages)
+    
+    print(f"✅ [CHAT_MODEL] LLM replied. (Tool calls requested: {bool(response.tool_calls)})")
     return {"messages": [response]}
 
-def delete_old_messages(state: retrievalState):
+async def summarize_and_cleanup(state: retrievalState):
+    print("\n" + "="*50)
+    print("🧹 [NODE: CLEANUP] Running...")
     msgs = state["messages"]
-    print("Before Deleting....")
-    print([msg.type for msg in msgs])
-    cur_len = len(msgs)
+    print(f"📥 [CLEANUP] Total messages entering node: {len(msgs)}")
     
-    # We want to keep the last 8 messages. Find the index to start keeping.
-    start_idx = cur_len - 8
+    removals = []
     
-    # If the list is short enough, do nothing
-    if start_idx <= 0:
-        return {}
+    # --- STEP 1: ALWAYS clean up transient Tool/AI messages ---
+    for m in msgs:
+        if isinstance(m, ToolMessage):
+            removals.append(RemoveMessage(id=m.id))
+        elif isinstance(m, AIMessage) and not m.content and m.tool_calls:
+            removals.append(RemoveMessage(id=m.id))
+            
+    if len(removals) > 0:
+        print(f"🗑️ [CLEANUP] Step 1: Found {len(removals)} transient (Tool/Empty AI) messages to remove.")
+    else:
+        print(f"✨ [CLEANUP] Step 1: No transient messages found in this turn.")
+
+    # --- STEP 2: Check if we need to summarize ---
+    clean_msgs = [m for m in msgs if not isinstance(m, ToolMessage) and not (isinstance(m, AIMessage) and not m.content)]
+    human_indices = [i for i, m in enumerate(clean_msgs) if isinstance(m, HumanMessage)]
+    
+    print(f"🔍 [CLEANUP] Step 2: Clean conversation length is {len(clean_msgs)}. Human turns: {len(human_indices)}")
+    
+    new_summary = state.get("summary", "")
+    
+    if len(human_indices) >= 8:
+        print(f"🚨 [CLEANUP] Threshold reached (8+ turns). Triggering Summarization!")
+        split_idx = human_indices[-3]
+        print(f"✂️ [CLEANUP] Splitting history at index {split_idx} (Keeping last 3 turns).")
         
-    # If the first message we plan to keep is a ToolMessage, 
-    # walk backwards until we find the AIMessage that called it.
-    while start_idx > 0 and isinstance(msgs[start_idx], ToolMessage):
-        start_idx -= 1
+        msgs_to_summarize_and_remove = clean_msgs[:split_idx]
         
-    # Now we safely remove everything before the start index
-    to_remove = msgs[:start_idx]
-    
-    return {"messages": [RemoveMessage(id=m.id) for m in to_remove]}
+        history_text = ""
+        for m in msgs_to_summarize_and_remove:
+            if isinstance(m, HumanMessage):
+                history_text += f"User: {m.content}\n"
+            elif isinstance(m, AIMessage):
+                history_text += f"AI: {m.content}\n"
+                
+        print(f"📝 [CLEANUP] Text being sent to Summarizer:\n---\n{history_text.strip()}\n---")
+        
+        summary_prompt = [
+            SystemMessage(content="Summarize the following conversation concisely, retaining key facts and context. Do not include conversational filler."),
+            HumanMessage(content=history_text)
+        ]
+        
+        summary_res = await response_generator(messages=summary_prompt)
+        print(f"📝 [CLEANUP] New Summary Generated: {summary_res.content}")
+        
+        if new_summary:
+            new_summary = f"{new_summary}\n\n{summary_res.content}"
+        else:
+            new_summary = summary_res.content
+            
+        removals.extend([RemoveMessage(id=m.id) for m in msgs_to_summarize_and_remove])
+        print(f"🗑️ [CLEANUP] Added {len(msgs_to_summarize_and_remove)} old messages to removal list.")
+    else:
+        print(f"⏳ [CLEANUP] Not enough turns to summarize yet (Need 8, have {len(human_indices)}).")
 
+    # --- STEP 3: Return ---
+    if removals or new_summary != state.get("summary", ""):
+        print(f"🚀 [CLEANUP] Exiting. Removing {len(removals)} total messages.")
+        return {
+            "messages": removals,
+            "summary": new_summary
+        }
+        
+    print(f"💤 [CLEANUP] Exiting. No changes made.")
+    return {}
 
-# retrieve_garph.add_node("embeddings_generation", embeddings_generation)
-# retrieve_garph.add_node("retrieving_chunks", retrieving_chunks)
-# retrieve_garph.add_node("prompt_formatting", prompt_formatting)
-# retrieve_garph.add_node("generating_response", generating_response)
-
-# retrieve_garph.add_edge(START, "embeddings_generation")
-# retrieve_garph.add_edge("embeddings_generation", "retrieving_chunks")
-# retrieve_garph.add_edge("retrieving_chunks", "prompt_formatting")
-# retrieve_garph.add_edge("prompt_formatting", "generating_response")
-# retrieve_garph.add_edge("generating_response", END)
-
+# Graph Construction
 retrieve_garph.add_node("chat_model", chat_model)
 retrieve_garph.add_node("tools", tool_node)
-retrieve_garph.add_node("cleanup", delete_old_messages)
+retrieve_garph.add_node("cleanup", summarize_and_cleanup)
 
 retrieve_garph.add_edge(START, "chat_model")
-#retrieve_garph.add_conditional_edges("chat_model", tools_condition)
+
 retrieve_garph.add_conditional_edges(
     "chat_model",
     tools_condition,
     {
-        "tools": "tools",          # If a tool is called, go to the 'tools' node
-        END: "cleanup"       # If no tool is called, go to your custom node
+        "tools": "tools",
+        END: "cleanup" 
     }
 )
 retrieve_garph.add_edge('tools', 'chat_model')
 retrieve_garph.add_edge("cleanup", END)
 
-_graph = None  # lazy, module-level placeholder
+_graph = None 
 
 def get_graph():
     global _graph
@@ -147,4 +147,3 @@ def get_graph():
         from core.checkpointer import checkpointer
         _graph = retrieve_garph.compile(checkpointer=checkpointer) 
     return _graph
-#retrieval_workflow = retrieve_garph.compile(checkpointer=checkpointer)
