@@ -1,14 +1,12 @@
-from pydantic import BaseModel
 from datetime import datetime
+from typing import Optional
+from pydantic import BaseModel
 
 class QueryResponse(BaseModel):
     answer: str
 
-class DeleteSessionResponse(BaseModel):
-    message: str
-
 class UploadResponse(BaseModel):
     id: str
     filename: str
-    summary: str | None = None
+    summary: Optional[str] = None
     upload_date: datetime

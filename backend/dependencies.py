@@ -1,4 +1,4 @@
-from fastapi import HTTPException, Header
+from fastapi import Header, HTTPException
 import core.db as core_db
 from core.security import decode_access_token
 
@@ -14,4 +14,4 @@ async def get_current_user(authorization: str = Header(...)) -> dict:
     if not result.data:
         raise HTTPException(status_code=401, detail="User not found")
 
-    return result.data[0]  
+    return result.data[0]

@@ -1,6 +1,6 @@
 from fastapi import APIRouter
-from models.user import UserSignup, UserLogin, UserOut, TokenResponse
-from services.auth_service import signup_user, login_user
+from models.user import TokenResponse, UserLogin, UserOut, UserSignup
+from services.auth_service import login_user, signup_user
 
 auth_router = APIRouter(prefix="/auth", tags=["auth"])
 

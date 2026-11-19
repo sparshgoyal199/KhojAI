@@ -1,14 +1,13 @@
-from supabase import acreate_client, AsyncClient
-from dotenv import load_dotenv
 import os
+from dotenv import load_dotenv
+from supabase import AsyncClient, acreate_client
 
 load_dotenv()
 
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 
-supabase_client: AsyncClient | None = None   # abhi None, lifespan mein set hoga
-
+supabase_client: AsyncClient | None = None
 
 async def init_supabase_client():
     global supabase_client

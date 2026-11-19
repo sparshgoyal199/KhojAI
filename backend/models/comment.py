@@ -1,11 +1,11 @@
-from pydantic import BaseModel, field_validator
-from uuid import UUID
 from datetime import datetime
 from typing import Optional
+from uuid import UUID
+from pydantic import BaseModel, field_validator
 
 class CommentCreate(BaseModel):
     content: str
-    guest_name: Optional[str] = None  
+    guest_name: Optional[str] = None
 
     @field_validator("content")
     @classmethod
