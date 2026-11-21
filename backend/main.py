@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+import asyncio
 from api.routes.auth import auth_router
 from api.routes.chat import chat_router
 from api.routes.comment import comment_router
@@ -17,18 +18,16 @@ FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # 1. Start Watchdog Thread
     run_checkpointer_migrations()
     await init_supabase_client()
     await init_checkpointer()
-
     yield
-
     import core.db as core_db
     await pool.close()
     await core_db.supabase_client.postgrest.session.aclose()
 
 app = FastAPI(lifespan=lifespan)
-
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],

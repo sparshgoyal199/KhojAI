@@ -3,11 +3,14 @@ import logging
 from docling.datamodel.document import ConversionResult
 from docling_core.types.doc import DocItemLabel, DoclingDocument
 from fastapi import UploadFile
+import asyncio
+from core.profiler import measure_cpu
 import modal
 
 parsing_and_embedding_model = modal.Cls.from_name("parsing_and_embedding_generator", "ParsingEmbeddingModel")
 log = logging.getLogger(__name__)
 
+@measure_cpu(threshold_ms=30)
 def validate_document(doc: ConversionResult):
     header_texts = []
     threshold = 0.08
@@ -60,10 +63,10 @@ def remove_false_headers_from_doc(doc, repeating_headers: set, threshold: float 
 
 async def parse_document(file: UploadFile):
     filename = file.filename
-    file_bytes = file.file.read()
+    file_bytes = await file.read()
     modal_obj = parsing_and_embedding_model()
     doc_obj = await modal_obj.parsing_pdf.remote.aio(filename, file_bytes)
     docling_doc = doc_obj["docling_document"]
-    structured_doc = DoclingDocument.model_validate(docling_doc)
-    valid_structured_doc = validate_document(structured_doc)
+    structured_doc = await asyncio.to_thread(DoclingDocument.model_validate, docling_doc)
+    valid_structured_doc = await asyncio.to_thread(validate_document, structured_doc)
     return (valid_structured_doc, file_bytes)

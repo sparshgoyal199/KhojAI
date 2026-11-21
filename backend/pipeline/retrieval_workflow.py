@@ -25,6 +25,32 @@ class retrievalState(TypedDict):
 
 @tool
 async def rag_tool(query: str, runtime: ToolRuntime):
+    """Search the knowledge base for passages relevant to a query.
+
+    USE WHEN: the user asks a factual, definitional, explanatory, or
+    document-specific question that cannot be answered from the conversation
+    alone — e.g. "what does it say about X", "explain Y", "find the section
+    on Z", "summarize the part about W".
+
+    DO NOT USE: for greetings, thanks, chit-chat, or questions about your own
+    capabilities; and not when the needed information is already present in
+    earlier tool results or the conversation.
+
+    QUERY FORMAT: this search is stateless — it does not see the conversation.
+    Write `query` as one self-contained search phrase that restates the full
+    intent. Resolve all pronouns and references ("it", "that method", "the
+    second one") into explicit terms, and drop conversational filler. Prefer
+    a few focused noun phrases over a full question sentence.
+    Example — instead of "what about its limitations?", use
+    "limitations of the transformer attention mechanism".
+
+    RETURNS: a list of relevant passages. Each item has `text` (the passage
+    content) and `page` (the page number it came from). Use `page` for inline
+    [p. X] citations. Returns an empty list when nothing relevant is found —
+    in that case do not invent an answer; either retry once with a
+    reformulated query or tell the user the knowledge base has no matching
+    content.
+    """ 
     pdf_id = runtime.state["pdf_id"]
     embedded_query = await generate_embeddings(query=query, chunks=None)
     relevant_chunks_payload = await retrieve_relevant_chunks(pdf_id, embedded_query, query)

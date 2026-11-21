@@ -5,7 +5,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 import numpy as np
 from pipeline.prompt import summary_system_prompt
 from services.chunk_service import create_chunks, k_means_summarised_chunks
-from services.db_service import uploading_file
+from services.db_service import uploading_file, upload_storage_binary
 from services.document_service import parse_document
 from services.embedding_service import generate_embeddings
 from services.pdf_service import make_pdf_id_to_str
@@ -43,6 +43,10 @@ async def run_ingestion_pipeline(file: UploadFile, user_id: str) -> dict:
 
     structured_doc, file_bytes = await parse_document(file)
 
+    storage_task = asyncio.create_task(
+        upload_storage_binary(pdf_id=pdf_id, filename=file.filename, file_bytes=file_bytes)
+    )
+
     chunks_payload, avg_doc_length = await asyncio.to_thread(
         create_chunks, structured_doc
     )
@@ -53,12 +57,13 @@ async def run_ingestion_pipeline(file: UploadFile, user_id: str) -> dict:
         _build_summary(chunks_payload, embedded_chunks),
         store_vectors(pdf_id, chunks_payload, embedded_chunks, avg_doc_length),
     )
+    storage_path = await storage_task
 
     await uploading_file(
         pdf_id=pdf_id.replace("-", ""),
         user_id=user_id,
         filename=file.filename,
-        file_bytes=file_bytes,
+        storage_path=storage_path,
         summary=summary,
     )
 

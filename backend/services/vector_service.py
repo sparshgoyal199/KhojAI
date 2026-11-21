@@ -1,6 +1,7 @@
 import uuid
 from fastapi import HTTPException
 from qdrant_client import models
+import asyncio
 from core.qdrant import client
 
 async def exist_collection(pdf_id: str) -> bool:
@@ -40,7 +41,7 @@ async def create_collection(pdf_id: str):
         },
     )
 
-def build_points(chunks_payload: list[dict], vectors: list[list[float]], avg_doc_length: float) -> list[models.PointStruct]:
+def build_and_upload_points(pdf_id: str, chunks_payload: list[dict], vectors: list[list[float]], avg_doc_length: float) -> list[models.PointStruct]:
     points = [
         models.PointStruct(
             id=uuid.uuid4().hex,
@@ -61,38 +62,40 @@ def build_points(chunks_payload: list[dict], vectors: list[list[float]], avg_doc
         )
         for payload, vector in zip(chunks_payload, vectors)
     ]
-    return points
+    client.upload_points(
+            collection_name=pdf_id,
+            batch_size=64,
+            parallel=4,
+            points=points
+    )
 
 async def store_vectors(pdf_id: str, chunks: list[dict], vectors: list[list[float]], avg_doc_length: float):
     if not await exist_collection(pdf_id):
         await create_collection(pdf_id)
-    points = build_points(chunks, vectors, avg_doc_length)
-    await client.upload_points(
-        collection_name=pdf_id,
-        batch_size=64,
-        parallel=4,
-        points=points
-    )
+    await asyncio.to_thread(build_and_upload_points, pdf_id, chunks, vectors, avg_doc_length)
 
 async def delete_collection(pdf_id: str):
     if await exist_collection(pdf_id):
         await client.delete_collection(pdf_id)
 
 async def retrieve_results(pdf_id: str, prefetch: list[models.Prefetch]):
-    if not await exist_collection(pdf_id):
-        raise HTTPException(
-            status_code=403,
-            detail=f"Session {pdf_id} not found. Please reupload the document and try again."
+    try:
+        results = await client.query_points(
+            collection_name=pdf_id,
+            prefetch=prefetch,
+            query=models.RrfQuery(rrf=models.Rrf(weights=[1.5, 1.0])),
+            search_params=models.SearchParams(
+                quantization=models.QuantizationSearchParams(rescore=False)
+            ),
+            with_payload=True,
+            limit=5,
         )
-
-    results = await client.query_points(
-        collection_name=pdf_id,
-        prefetch=prefetch,
-        query=models.RrfQuery(rrf=models.Rrf(weights=[1.5, 1.0])),
-        search_params=models.SearchParams(
-            quantization=models.QuantizationSearchParams(rescore=False)
-        ),
-        with_payload=True,
-        limit=5,
-    )
-    return results
+        return results
+    except Exception as e:
+        # If Qdrant returns 404 (collection not found)
+        if "not found" in str(e).lower() or getattr(e, "status_code", None) == 404:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Session {pdf_id} not found. Please reupload the document and try again."
+            )
+        raise

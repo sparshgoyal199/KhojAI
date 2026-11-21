@@ -1,7 +1,7 @@
 import os
 from dotenv import load_dotenv
 from langgraph.checkpoint.postgres import PostgresSaver
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver # Because checkpointer needs direct connection
 import psycopg
 from psycopg_pool import AsyncConnectionPool
 
@@ -9,7 +9,7 @@ load_dotenv()
 
 DB_URI = os.getenv("SUPABASE_DB_URI")
 
-pool = AsyncConnectionPool(conninfo=DB_URI, max_size=10, open=False)
+pool = AsyncConnectionPool(conninfo=DB_URI, min_size=2, max_size=10, open=False)
 
 checkpointer: AsyncPostgresSaver | None = None
 

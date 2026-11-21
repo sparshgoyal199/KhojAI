@@ -3,8 +3,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from dependencies import get_current_user
 from models.request_models import QueryRequest
-from services.chat_services import generate_chat_stream, get_or_create_session
+from services.chat_service import generate_chat_stream, get_or_create_session
 from services.pdf_service import get_owned_pdf_or_403, get_pdf_by_share_token, make_pdf_id_to_str
+import asyncio
 
 query_router = APIRouter()
 
@@ -12,8 +13,10 @@ query_router = APIRouter()
 async def query_document(query: QueryRequest, pdf_id: str, current_user: dict = Depends(get_current_user)):
     try:
         normalized_pdf_id = make_pdf_id_to_str(pdf_id)
-        await get_owned_pdf_or_403(normalized_pdf_id, current_user["id"])
-        session = await get_or_create_session(normalized_pdf_id, current_user["id"])
+        _, session = await asyncio.gather(
+        get_owned_pdf_or_403(normalized_pdf_id, current_user["id"]),
+        get_or_create_session(normalized_pdf_id, current_user["id"]),
+    )
         stream_gen = generate_chat_stream(
             session_id=session["id"],
             thread_id=session["langgraph_thread_id"],
