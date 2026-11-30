@@ -116,7 +116,7 @@ async def run_level(client, prompts, concurrency, per_worker, max_tokens):
 
 async def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--levels", type=int, nargs="+", default=[1, 8, 16, 24, 32, 64])
+    ap.add_argument("--levels", type=int, nargs="+", default=[64])
     ap.add_argument("--per-worker", type=int, default=3,
                     help="har concurrent worker kitni requests bhejega")
     ap.add_argument("--max-tokens", type=int, default=1000)

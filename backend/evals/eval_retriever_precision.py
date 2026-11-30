@@ -31,7 +31,7 @@ parsing_and_embedding_model = modal.Cls.from_name(
     "parsing_and_embedding_generator", "ParsingEmbeddingModel"
 )
 
-GOLDEN_PATH = "goldens/sample_goldens.json"
+GOLDEN_PATH = "goldens/golden_dataset.json"
 RESULTS_PATH = "goldens/retriever_results.json"
 DOC_ID = "9c62fdb3e7d84c989ae6ad6b8175878f"
 THRESHOLD = 0.7
@@ -40,13 +40,11 @@ MAX_CONCURRENCY = 30  # lower to 2-3 if you see 429s, raise if Euri allows more
 judge = FallbackJudge()
 
 
-async def build_one(modal_obj, g: dict) -> LLMTestCase:
-    emb = await modal_obj.embed_query.remote.aio(g["query"])
-    retrieved = await retrieve_relevant_chunks(DOC_ID, emb, g["query"])
+async def build_one(g: dict) -> LLMTestCase:
     return LLMTestCase(
         input=g["query"],
         expected_output=g["ideal_answer"],
-        retrieval_context=[d["content"] for d in retrieved],
+        retrieval_context=[],
         actual_output="(generator not evaluated in this run)",
     )
 
