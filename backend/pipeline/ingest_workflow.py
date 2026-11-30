@@ -38,25 +38,38 @@ async def _build_summary(
     ])
     return response.content
 
-async def run_ingestion_pipeline(file: UploadFile, user_id: str) -> dict:
+async def run_ingestion_pipeline(file: UploadFile, user_id: str, on_progress=None) -> dict:
     pdf_id = make_pdf_id_to_str(uuid.uuid4().hex)
 
-    structured_doc, file_bytes = await parse_document(file)
+    structured_doc, file_bytes = await parse_document(file, on_progress=on_progress)
 
     storage_task = asyncio.create_task(
         upload_storage_binary(pdf_id=pdf_id, filename=file.filename, file_bytes=file_bytes)
     )
 
+    if on_progress:
+        await on_progress("chunking", "in_progress", "Chunking document into semantic blocks...")
     chunks_payload, avg_doc_length = await asyncio.to_thread(
         create_chunks, structured_doc
     )
+    if on_progress:
+        await on_progress("chunking", "completed", "Chunking complete")
 
+    if on_progress:
+        await on_progress("embedding", "in_progress", "Generating embeddings via GPU...")
     embedded_chunks = await generate_embeddings(query=None, chunks=chunks_payload)
+    if on_progress:
+        await on_progress("embedding", "completed", "Embedding complete")
 
+    if on_progress:
+        await on_progress("summarize_and_vector", "in_progress", "Summarizing via K-Means and storing vectors in Qdrant...")
     summary, _ = await asyncio.gather(
         _build_summary(chunks_payload, embedded_chunks),
         store_vectors(pdf_id, chunks_payload, embedded_chunks, avg_doc_length),
     )
+    if on_progress:
+        await on_progress("summarize_and_vector", "completed", "Summarize and storing of vector complete")
+
     storage_path = await storage_task
 
     await uploading_file(

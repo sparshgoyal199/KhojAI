@@ -9,7 +9,6 @@ from fastapi import HTTPException
 import numpy as np
 from sklearn.cluster import KMeans
 from core.embedding_models import tokenizer
-from core.profiler import measure_cpu
 
 class MDTableSerializerProvider(ChunkingSerializerProvider):
     def get_serializer(self, doc):
@@ -62,7 +61,6 @@ def generate_chunks_payload(chunks: list[dict]) -> tuple[list[dict], float]:
     avg_doc_length = total_words / len(chunks_payload)
     return (chunks_payload, avg_doc_length)
 
-@measure_cpu(threshold_ms=30)
 def create_chunks(structured_doc: ConversionResult) -> tuple[list[dict], float]:
     chunker = HybridChunker(
         tokenizer=tokenizer,
@@ -73,7 +71,6 @@ def create_chunks(structured_doc: ConversionResult) -> tuple[list[dict], float]:
     chunks = list(chunk_iter)
     return generate_chunks_payload(chunks)
 
-@measure_cpu(threshold_ms=30)
 def k_means_summarised_chunks(total_vectors: int, embedded_chunks: list[list], chunks_payload: list[dict]):
     n_summary_chunks = min(total_vectors, 5)
     kmeans = KMeans(n_clusters=n_summary_chunks, random_state=42).fit(embedded_chunks)

@@ -16,7 +16,7 @@ async def create_collection(pdf_id: str):
         collection_name=pdf_id,
         vectors_config={
             "content_dense_vector": models.VectorParams(
-                size=768,
+                size=2560,
                 distance=models.Distance.DOT,
                 hnsw_config=models.HnswConfigDiff(
                     m=32,

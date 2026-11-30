@@ -61,12 +61,19 @@ def remove_false_headers_from_doc(doc, repeating_headers: set, threshold: float 
     log.info(f"Successfully removed {len(false_headers)} false header(s) from document.")
     return doc
 
-async def parse_document(file: UploadFile):
+async def parse_document(file: UploadFile, on_progress=None):
     filename = file.filename
     file_bytes = await file.read()
+    if on_progress:
+        await on_progress("model", "in_progress", "Connecting to Modal GPU container...")
     modal_obj = parsing_and_embedding_model()
+    if on_progress:
+        await on_progress("model", "completed", "Model is up")
+        await on_progress("parsing", "in_progress", "Parsing document layout and structures...")
     doc_obj = await modal_obj.parsing_pdf.remote.aio(filename, file_bytes)
     docling_doc = doc_obj["docling_document"]
     structured_doc = await asyncio.to_thread(DoclingDocument.model_validate, docling_doc)
     valid_structured_doc = await asyncio.to_thread(validate_document, structured_doc)
+    if on_progress:
+        await on_progress("parsing", "completed", "Parsing complete")
     return (valid_structured_doc, file_bytes)

@@ -1,7 +1,8 @@
 import os
 import modal
+import torch
 
-MODEL_ID = "BAAI/bge-base-en-v1.5"
+MODEL_ID = "Qwen/Qwen3-Embedding-4B"
 
 image = modal.Image.debian_slim(python_version="3.14").pip_install(
     "torch",
@@ -35,7 +36,8 @@ class ParsingEmbeddingModel:
         self.model = SentenceTransformer(
             MODEL_ID,
             cache_folder=CACHE_DIR,
-            device="cuda"
+            device="cuda",
+            model_kwargs={"torch_dtype": torch.float16}
         )
 
         os.environ["HF_HOME"] = CACHE_DIR

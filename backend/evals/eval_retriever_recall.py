@@ -1,13 +1,13 @@
 # evals/eval_retriever.py
 """
-Sequential retriever eval (Contextual Recall).
+Parallel retriever eval (Contextual Recall).
 
-Runs ONE test case at a time: the next case starts only after the previous
-one has finished. Results are saved to JSON after every case.
+All test cases run concurrently, capped by MAX_CONCURRENCY so we don't hit
+rate limits. Results are saved to JSON as each case finishes.
 
 Usage:
     uv run python -m evals.eval_retriever
-    uv run python -m evals.eval_retriever --limit 3      # quick iteration
+    uv run python -m evals.eval_retriever --limit 3
 """
 import argparse
 import asyncio
@@ -32,33 +32,70 @@ parsing_and_embedding_model = modal.Cls.from_name(
 
 GOLDEN_PATH = "goldens/retriever_goldens.json"
 RESULTS_PATH = "goldens/retriever_results.json"
-DOC_ID = "0d7887ca44684c71b407bfd8842a720c"
+DOC_ID = "9c62fdb3e7d84c989ae6ad6b8175878f"
 THRESHOLD = 0.7
-PAUSE_BETWEEN_CASES = 5  # seconds; raise to 10-15 if you still see 429s
+MAX_CONCURRENCY = 5  # lower to 2-3 if you see 429s, raise if Euri allows more
 
 judge = FallbackJudge()
-
 modal_obj = parsing_and_embedding_model()
 
-async def build_test_cases(limit: int | None = None) -> list[LLMTestCase]:
-    goldens = load_goldens(GOLDEN_PATH)
-    if limit:
-        goldens = goldens[:limit]
 
-    
-    cases = []
-    for g in goldens:
-        emb = await modal_obj.embed_query.remote.aio(g["query"])
-        retrieved = await retrieve_relevant_chunks(DOC_ID, emb, g["query"])
-        cases.append(
-            LLMTestCase(
-                input=g["query"],
-                expected_output=g["ideal_answer"],
-                retrieval_context=[d["content"] for d in retrieved],
-                actual_output="(generator not evaluated in this run)",
-            )
+async def build_one(g: dict) -> LLMTestCase:
+    emb = await modal_obj.embed_query.remote.aio(g["query"])
+    retrieved = await retrieve_relevant_chunks(DOC_ID, emb, g["query"])
+    return LLMTestCase(
+        input=g["query"],
+        expected_output=g["ideal_answer"],
+        retrieval_context=[d["content"] for d in retrieved],
+        actual_output="(generator not evaluated in this run)",
+    )
+
+
+async def judge_one(
+    idx: int,
+    total: int,
+    tc: LLMTestCase,
+    sem: asyncio.Semaphore,
+    results: list,
+    lock: asyncio.Lock,
+):
+    async with sem:
+        # fresh metric per case so no state leaks between concurrent runs
+        metric = ContextualRecallMetric(
+            threshold=THRESHOLD,
+            model=judge,
+            include_reason=True,
+            async_mode=True,
         )
-    return cases
+        started = time.monotonic()
+        try:
+            await metric.a_measure(tc)
+            row = {
+                "query": tc.input,
+                "score": metric.score,
+                "passed": metric.is_successful(),
+                "reason": metric.reason,
+                "judge_model": judge.last_model,
+                "error": None,
+            }
+        except Exception as e:
+            row = {
+                "query": tc.input,
+                "score": None,
+                "passed": False,
+                "reason": None,
+                "judge_model": judge.last_model,
+                "error": repr(e)[:300],
+            }
+
+    # results[idx] keeps the original golden order even though cases finish out of order
+    async with lock:
+        results[idx] = row
+        save([r for r in results if r is not None])  # persist after every finished case
+        print(
+            f"[{idx + 1}/{total}] {time.monotonic() - started:.0f}s "
+            f"score={row['score']} passed={row['passed']} | {tc.input[:60]!r}"
+        )
 
 
 def save(results: list[dict]):
@@ -81,55 +118,40 @@ def print_summary(results: list[dict]):
     print(f"details saved to {RESULTS_PATH}")
 
 
+async def run(limit: int | None) -> list[dict]:
+    goldens = load_goldens(GOLDEN_PATH)
+    if limit:
+        goldens = goldens[:limit]
+
+    # Step 1: retrieval for all goldens in parallel
+    sem = asyncio.Semaphore(MAX_CONCURRENCY)
+
+    async def build_limited(g):
+        async with sem:
+            return await build_one(g)
+
+    test_cases = await asyncio.gather(*[build_limited(g) for g in goldens])
+    print(f"Built {len(test_cases)} test case(s). Judging in parallel "
+          f"(max {MAX_CONCURRENCY} at a time)...\n")
+
+    # Step 2: judging for all cases in parallel
+    results: list = [None] * len(test_cases)
+    lock = asyncio.Lock()
+    await asyncio.gather(*[
+        judge_one(i, len(test_cases), tc, sem, results, lock)
+        for i, tc in enumerate(test_cases)
+    ])
+    return results
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--limit", type=int, default=None, help="only run first N goldens")
     args = parser.parse_args()
 
-    test_cases = asyncio.run(build_test_cases(args.limit))  # loop closed before judging
-    print(f"Built {len(test_cases)} test case(s). Judging one at a time...\n")
-
-    results: list[dict] = []
-    for i, tc in enumerate(test_cases, 1):
-        # fresh metric per case so no state leaks between runs
-        metric = ContextualRecallMetric(
-            threshold=THRESHOLD,
-            model=judge,
-            include_reason=True,
-            async_mode=False,
-        )
-        started = time.monotonic()
-        try:
-            metric.measure(tc)
-            row = {
-                "query": tc.input,
-                "score": metric.score,
-                "passed": metric.is_successful(),
-                "reason": metric.reason,
-                "judge_model": judge.last_model,
-                "error": None,
-            }
-        except Exception as e:
-            row = {
-                "query": tc.input,
-                "score": None,
-                "passed": False,
-                "reason": None,
-                "judge_model": judge.last_model,
-                "error": repr(e)[:300],
-            }
-
-        results.append(row)
-        save(results)  # persist after every case so a crash loses nothing
-        print(
-            f"[{i}/{len(test_cases)}] {time.monotonic() - started:.0f}s "
-            f"score={row['score']} passed={row['passed']} "
-            f"model={row['judge_model']} | {tc.input[:60]!r}\n"
-        )
-
-        if i < len(test_cases):
-            time.sleep(PAUSE_BETWEEN_CASES)
-
+    # ONE asyncio.run for everything: the async OpenAI client and modal calls
+    # must live in the same event loop
+    results = asyncio.run(run(args.limit))
     print_summary(results)
 
 

@@ -64,7 +64,7 @@ image = (
     .run_commands(
         "python -c \""
         "from transformers import AutoTokenizer; "
-        "AutoTokenizer.from_pretrained('BAAI/bge-base-en-v1.5')"
+        "AutoTokenizer.from_pretrained('Qwen/Qwen3-Embedding-4B')"
         "\""
     )
     .add_local_dir(
@@ -93,7 +93,7 @@ image = (
     .add_local_dir("../frontend", remote_path="/app/frontend")
 )
 
-app = modal.App("spotdraft-fastapi-backend", image=image)
+app = modal.App("KhojAI", image=image)
 
 app_secrets = modal.Secret.from_name("spotdraft-secrets")
 
